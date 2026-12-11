@@ -1,7 +1,5 @@
 """Real card runner: bridges Moatgate video upscale route to SeedVR2-7B harness."""
 
-from __future__ import annotations
-
 import os
 import sys
 from pathlib import Path
