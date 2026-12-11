@@ -1,18 +1,56 @@
-"""Real runner: wraps SeedVR2-7B (upscale.py / batch_driver.sh) behind Moatgate POST /v1/videos.
+"""Real card runner: bridges Moatgate video upscale route to SeedVR2-7B harness."""
 
-TODO(phase 1a/2, needs cards):
-- Load SeedVR2-7B (non-sharp, Apache-2.0) + ema_vae.pth + pos_emb.pt on 1 or 2 p150a;
-- Serve POST /v1/videos (task=upscale, input_video -> 1080p MP4), recycling worker every <=4 clips;
-- Close mesh cleanly on SIGTERM and print the close marker.
-"""
+from __future__ import annotations
 
+import os
 import sys
+from pathlib import Path
+
+PLUGIN_DIR = Path(__file__).resolve().parent.parent
 
 
 def main() -> None:
-    sys.stderr.write("seedvr2-7b: real card adapter is not implemented yet. "
-                     "Run Moatgate with MOATGATE_FAKE=1 to use the fake runner.\n")
-    sys.exit(2)
+    if os.environ.get("MOATGATE_FAKE", "").lower() in ("1", "true", "yes"):
+        from adapter import fake_runner
+
+        fake_runner.main()
+        return
+
+    from fastapi import Request
+    from fastapi.responses import JSONResponse
+    from moatgate_runner import Runner
+    from moatgate_runner.bridge import CliJobAdapter
+
+    r = Runner("seedvr2-7b", close_marker=os.environ.get("MOATGATE_CLOSE_MARKER_TEXT", "MOATGATE_CLOSED"))
+    bridge = CliJobAdapter(
+        r,
+        modality="video",
+        cmd_env_var="MOATGATE_SEEDVR2_CMD",
+        script_candidates=[
+            PLUGIN_DIR / "harness" / "upscale.py",
+            PLUGIN_DIR / "adapter" / "run_upscale.py",
+            Path("/opt/seedvr2/upscale.py"),
+        ],
+        default_out_ext="mp4",
+        default_mime="video/mp4",
+    )
+
+    @r.app.post("/v1/videos")
+    async def videos(request: Request):
+        if not r.ready.is_set():
+            return JSONResponse({"error": {"message": "not ready", "type": "server_error"}}, status_code=503)
+        body = await request.json()
+        job_id = str(body.get("_job_id") or request.headers.get("x-moatgate-job-id") or "")
+        try:
+            return await bridge.execute_job({**body, "task": body.get("task") or "upscale"}, job_id=job_id or None)
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse({"error": {"message": str(exc), "type": "server_error"}}, status_code=500)
+
+    try:
+        r.run(bridge.load)
+    except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(f"seedvr2-7b bridge error: {exc}\n")
+        sys.exit(2)
 
 
 if __name__ == "__main__":

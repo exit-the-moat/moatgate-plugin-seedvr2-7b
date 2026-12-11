@@ -1,6 +1,6 @@
 schema: 1
 id: seedvr2-7b
-version: 1.0.0
+version: 1.1.0
 display_name: "SeedVR2-7B (Video Super-Resolution)"
 summary: "One-step diffusion video super-resolution (768p -> 1080p, 46.2 dB vs CPU) on 1 or 2 p150a"
 modality: video
