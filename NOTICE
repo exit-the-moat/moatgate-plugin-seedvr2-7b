@@ -1,0 +1,6 @@
+Moatgate plugin: SeedVR2-7B
+Copyright 2026 Exit the Moat
+
+This product includes software developed as part of the Exit the Moat project
+(https://github.com/exit-the-moat). Model weights are downloaded by Moatgate from
+Hugging Face under Apache-2.0 (MODEL_LICENCE.md).

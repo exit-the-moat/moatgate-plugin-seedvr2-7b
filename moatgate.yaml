@@ -1,0 +1,74 @@
+schema: 1
+id: seedvr2-7b
+version: 1.0.0
+display_name: "SeedVR2-7B (Video Super-Resolution)"
+summary: "One-step diffusion video super-resolution (768p -> 1080p, 46.2 dB vs CPU) on 1 or 2 p150a"
+modality: video
+api: [POST /v1/videos]
+model_names: [seedvr2-7b]
+runtime:
+  tt_metal: de59f8a
+  entry: [python, -u, -m, adapter.server]
+  fake_entry: [python, -m, adapter.fake_runner]
+  close_marker: "seedvr2: mesh closed|clean close done|MOATGATE_CLOSED"
+  ready_marker: "READY"
+  open_failure:
+    - "Timed out while waiting for active ethernet core"
+  phases:
+    - {match: "cache_build|converting|ema_vae", phase: cache_build}
+    - {match: "(?i)warm", phase: warmup}
+topologies:
+  - name: 1card
+    cards: 1
+    env: {VSR_CARDS: "1", VSR_MAX_CLIPS_PER_PROC: "4"}
+    card_dram_gb: unmeasured
+    host_ram_gb: unmeasured
+    cpu_threads: unmeasured
+    max_concurrency: 1
+    queue_depth: 8
+    load_min: {cold: 2.7, warm: 2.7}
+    load_min_source: "research/seedvr2-p150a-2026-11-29.md: ~160 s checkpoint load"
+    reset_after_stop: unclean
+  - name: 2card
+    cards: 2
+    links: required
+    mesh: [1, 2]
+    env: {VSR_CARDS: "2", VSR_1CABLE: "1", VSR_MAX_CLIPS_PER_PROC: "4"}
+    card_dram_gb: unmeasured
+    host_ram_gb: unmeasured
+    cpu_threads: unmeasured
+    max_concurrency: 1
+    queue_depth: 8
+    load_min: {cold: 2.9, warm: 2.9}
+    load_min_source: "research/seedvr2-p150a-2026-11-29.md: 176 s load + 204 s warm per 124f clip"
+    reset_after_stop: unclean
+models:
+  - {repo: ByteDance-Seed/SeedVR2-7B, revision: eb0c428, local_name: seedvr2-7b,
+     size_gb: 34.0, licence: Apache-2.0, allow_patterns: ["seedvr2_ema_7b.pth", "ema_vae.pth"]}
+  - {repo: ByteDance-Seed/SeedVR2-3B, revision: 37255ff, local_name: seedvr2-emb,
+     size_gb: 0.01, licence: Apache-2.0, allow_patterns: ["pos_emb.pt", "neg_emb.pt"]}
+licence:
+  spdx: Apache-2.0
+  osi: true
+  ai_disclosure: true
+  summary: "Apache-2.0 (ByteDance SeedVR2-7B and embeddings); label upscaled AI clips as AI-generated."
+  restrictions: []
+fake: true
+requires:
+  plugin_api: 1
+  moatgate: ">=0.1, <0.5"
+  runtime: image:de59f8a
+  firmware: ">=19.15.0"
+  tt_kmd: ">=2.11.0"
+  arch: blackhole
+  boards: [p150a]
+build:
+  kind: none
+  steps: []
+permissions:
+  network_at_runtime: false
+  host_ram_gb: unmeasured
+  writes: [cache]
+facts:
+  - {fact: "768p -> 1080p (124 frames, 5.2 s) in 204 s warm on 2 cards (386.5 s on 1 card)", source: "research/seedvr2-p150a-2026-11-29.md"}
+  - {fact: "46.2 dB end-to-end vs official CPU reference (DiT PCC 0.998, VAE 0.9998)", source: "research/seedvr2-p150a-2026-11-29.md"}
