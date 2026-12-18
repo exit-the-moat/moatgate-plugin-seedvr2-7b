@@ -1,6 +1,6 @@
 schema: 1
 id: seedvr2-7b
-version: 1.1.0
+version: 1.1.1
 display_name: "SeedVR2-7B (Video Super-Resolution)"
 summary: "One-step diffusion video super-resolution (768p -> 1080p, 46.2 dB vs CPU) on 1 or 2 p150a"
 modality: video
@@ -14,6 +14,8 @@ runtime:
   ready_marker: "READY"
   open_failure:
     - "Timed out while waiting for active ethernet core"
+    - "wait_for_fabric_router_sync"
+    - "(?i)fabric\\s+router\\s+sync"
   phases:
     - {match: "cache_build|converting|ema_vae", phase: cache_build}
     - {match: "(?i)warm", phase: warmup}

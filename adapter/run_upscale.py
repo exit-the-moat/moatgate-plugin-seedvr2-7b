@@ -1,0 +1,96 @@
+"""Container-aware CLI video super-resolution bridge for SeedVR2-7B (/mnt/nvme/vsr)."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def _resolve_model_dir() -> Path | None:
+    for p in os.environ.get("MOATGATE_MODEL_PATHS", "").split(os.pathsep):
+        if p and Path(p).is_dir():
+            return Path(p)
+    for cand in (
+        Path(os.environ.get("MOATGATE_MODELS_DIR", "/data/models/hf")) / "ByteDance-Seed/SeedVR2-7B@main",
+        Path("/mnt/nvme/vsr/ckpt"),
+    ):
+        if cand.is_dir():
+            return cand
+    return None
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--request", default=os.environ.get("MOATGATE_REQUEST_JSON", ""))
+    ap.add_argument("--output", default=os.environ.get("MOATGATE_OUTPUT_PATH", ""))
+    args = ap.parse_args()
+    if not args.request or not args.output:
+        sys.stderr.write("Usage: run_upscale.py --request <req.json> --output <out.mp4>\n")
+        return 2
+
+    req = json.loads(Path(args.request).read_text(encoding="utf-8"))
+    cards = os.environ.get("MOATGATE_CARDS") or os.environ.get("TT_VISIBLE_DEVICES") or "0"
+    print(f"MOATGATE_PROGRESS 1/4 Preparing SeedVR2-7B upscale on cards {cards}", flush=True)
+
+    model_dir = _resolve_model_dir()
+    if model_dir is None:
+        sys.stderr.write("SeedVR2-7B weights not found in MOATGATE_MODEL_PATHS; download weights first\n")
+        return 3
+
+    vsr_root = Path(os.environ.get("SEEDVR2_ROOT", "/mnt/nvme/vsr"))
+    upscale_py = None
+    for cand in (vsr_root / "upscale.py", vsr_root / "run_upscale.py", Path("/opt/ep5/vid3/upscale.py")):
+        if cand.is_file():
+            upscale_py = cand
+            break
+    if upscale_py is None:
+        sys.stderr.write(f"SeedVR2-7B harness script not found under {vsr_root} (mount /mnt/nvme/vsr or set MOATGATE_SEEDVR2_CMD)\n")
+        return 3
+
+    tt_home = os.environ.get("TT_METAL_HOME", "/home/container_app_user/tt-metal")
+    py_bin = (
+        "/home/container_app_user/tt-metal/python_env/bin/python3"
+        if Path("/home/container_app_user/tt-metal/python_env/bin/python3").is_file()
+        else sys.executable
+    )
+    env = dict(os.environ)
+    env.update({
+        "TT_METAL_HOME": tt_home,
+        "ARCH_NAME": "blackhole",
+        "TT_VISIBLE_DEVICES": cards,
+        "SEEDVR2_MODEL_DIR": str(model_dir),
+        "TT_METAL_CACHE": os.environ.get("MOATGATE_CACHE_DIR", str(vsr_root / "jit")),
+        "PYTHONPATH": os.pathsep.join([tt_home, f"{tt_home}/ttnn", str(vsr_root)]),
+    })
+
+    with tempfile.TemporaryDirectory(prefix="mg_vsr_") as td:
+        td_p = Path(td)
+        in_path = req.get("input_path") or ""
+        if not in_path:
+            raw_b64 = req.get("video") or req.get("input_video") or req.get("image") or ""
+            if isinstance(raw_b64, str) and raw_b64:
+                ip = td_p / "input.mp4"
+                ip.write_bytes(base64.b64decode(raw_b64))
+                in_path = str(ip)
+        print("MOATGATE_PROGRESS 2/4 Running SeedVR2-7B super-resolution on card(s)", flush=True)
+        cmd = [py_bin, "-u", str(upscale_py), "--input", in_path, "--output", args.output]
+        rc = subprocess.call(cmd, cwd=str(upscale_py.parent), env=env)
+        if rc != 0:
+            return rc
+
+    if not Path(args.output).is_file():
+        sys.stderr.write(f"SeedVR2-7B did not write output MP4 to {args.output}\n")
+        return 4
+    Path(f"{args.output}.meta.json").write_text(json.dumps({"task": "upscale", "fps": 24}), encoding="utf-8")
+    print("MOATGATE_PROGRESS 4/4 SeedVR2-7B upscale ready", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
