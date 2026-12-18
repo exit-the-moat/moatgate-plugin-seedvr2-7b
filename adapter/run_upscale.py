@@ -1,4 +1,4 @@
-"""Container-aware CLI video super-resolution bridge for SeedVR2-7B (/mnt/nvme/vsr)."""
+"""Container-aware CLI video super-resolution bridge for SeedVR2-7B (SEEDVR2_ROOT)."""
 
 from __future__ import annotations
 
@@ -12,14 +12,49 @@ import tempfile
 from pathlib import Path
 
 
+_SECRET_SUBSTRINGS = (
+    "PASSWORD", "PASSWD", "SECRET", "TOKEN", "API_KEY", "APIKEY",
+    "PRIVATE_KEY", "ACCESS_KEY", "CREDENTIAL", "AUTH", "COOKIE",
+    "OIDC", "JWT", "SIGNING_KEY",
+)
+_SAFE_ENV_EXACT = frozenset({
+    "PATH", "HOME", "USER", "LOGNAME", "LANG", "TERM", "TZ", "SHELL",
+    "TMPDIR", "TEMP", "TMP", "PYTHONPATH", "PYTHONUNBUFFERED",
+    "PYTHONIOENCODING", "PYTHONDONTWRITEBYTECODE", "VIRTUAL_ENV",
+    "LD_LIBRARY_PATH", "ARCH_NAME",
+    "OMP_NUM_THREADS", "OMP_WAIT_POLICY", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+    "HF_HOME", "HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_CACHE",
+    "TORCH_HOME", "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE",
+    "SYSTEMROOT", "COMSPEC", "WINDIR",
+})
+_SAFE_ENV_PREFIXES = ("LC_", "XDG_", "TT_", "TTNN_", "MOATGATE_", "SEEDVR2_")
+
+
+def _clean_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    env: dict[str, str] = {}
+    for k, v in os.environ.items():
+        ku = k.upper()
+        if any(s in ku for s in _SECRET_SUBSTRINGS):
+            continue
+        if k in _SAFE_ENV_EXACT or ku.startswith(_SAFE_ENV_PREFIXES):
+            env[k] = v
+    if extra:
+        env.update(extra)
+    return env
+
+
 def _resolve_model_dir() -> Path | None:
     for p in os.environ.get("MOATGATE_MODEL_PATHS", "").split(os.pathsep):
         if p and Path(p).is_dir():
             return Path(p)
-    for cand in (
+    cands = [
         Path(os.environ.get("MOATGATE_MODELS_DIR", "/data/models/hf")) / "ByteDance-Seed/SeedVR2-7B@main",
-        Path("/mnt/nvme/vsr/ckpt"),
-    ):
+    ]
+    for env_key in ("MOATGATE_WEIGHTS_DIR", "SEEDVR2_MODEL_DIR"):
+        val = os.environ.get(env_key, "").strip()
+        if val:
+            cands.append(Path(val))
+    for cand in cands:
         if cand.is_dir():
             return cand
     return None
@@ -43,14 +78,14 @@ def main() -> int:
         sys.stderr.write("SeedVR2-7B weights not found in MOATGATE_MODEL_PATHS; download weights first\n")
         return 3
 
-    vsr_root = Path(os.environ.get("SEEDVR2_ROOT", "/mnt/nvme/vsr"))
+    vsr_root = Path(os.environ.get("SEEDVR2_ROOT", "/opt/seedvr2"))
     upscale_py = None
-    for cand in (vsr_root / "upscale.py", vsr_root / "run_upscale.py", Path("/opt/ep5/vid3/upscale.py")):
+    for cand in (vsr_root / "upscale.py", vsr_root / "run_upscale.py"):
         if cand.is_file():
             upscale_py = cand
             break
     if upscale_py is None:
-        sys.stderr.write(f"SeedVR2-7B harness script not found under {vsr_root} (mount /mnt/nvme/vsr or set MOATGATE_SEEDVR2_CMD)\n")
+        sys.stderr.write(f"SeedVR2-7B harness script not found under {vsr_root} (set SEEDVR2_ROOT or MOATGATE_SEEDVR2_CMD)\n")
         return 3
 
     tt_home = os.environ.get("TT_METAL_HOME", "/home/container_app_user/tt-metal")
@@ -59,8 +94,7 @@ def main() -> int:
         if Path("/home/container_app_user/tt-metal/python_env/bin/python3").is_file()
         else sys.executable
     )
-    env = dict(os.environ)
-    env.update({
+    env = _clean_env({
         "TT_METAL_HOME": tt_home,
         "ARCH_NAME": "blackhole",
         "TT_VISIBLE_DEVICES": cards,
