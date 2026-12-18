@@ -105,13 +105,18 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="mg_vsr_") as td:
         td_p = Path(td)
-        in_path = req.get("input_path") or ""
-        if not in_path:
-            raw_b64 = req.get("video") or req.get("input_video") or req.get("image") or ""
-            if isinstance(raw_b64, str) and raw_b64:
-                ip = td_p / "input.mp4"
-                ip.write_bytes(base64.b64decode(raw_b64))
-                in_path = str(ip)
+        raw_b64 = req.get("video") or req.get("input_video") or ""
+        if not isinstance(raw_b64, str) or not raw_b64.strip():
+            sys.stderr.write("SeedVR2-7B upscale requires a base64 'video' or 'input_video' payload\n")
+            return 2
+        try:
+            video_bytes = base64.b64decode("".join(raw_b64.split()), validate=True)
+        except Exception as exc:  # noqa: BLE001
+            sys.stderr.write(f"SeedVR2-7B invalid base64 video payload: {exc}\n")
+            return 2
+        ip = td_p / "input.mp4"
+        ip.write_bytes(video_bytes)
+        in_path = str(ip)
         print("MOATGATE_PROGRESS 2/4 Running SeedVR2-7B super-resolution on card(s)", flush=True)
         cmd = [py_bin, "-u", str(upscale_py), "--input", in_path, "--output", args.output]
         rc = subprocess.call(cmd, cwd=str(upscale_py.parent), env=env)
