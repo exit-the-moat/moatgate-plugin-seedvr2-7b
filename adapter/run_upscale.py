@@ -78,7 +78,7 @@ def main() -> int:
         sys.stderr.write("SeedVR2-7B weights not found in MOATGATE_MODEL_PATHS; download weights first\n")
         return 3
 
-    vsr_root = Path(os.environ.get("SEEDVR2_ROOT", "/opt/seedvr2"))
+    vsr_root = Path(os.environ.get("SEEDVR2_ROOT", str(Path(__file__).resolve().parent.parent / "engine")))
     upscale_py = None
     for cand in (vsr_root / "upscale.py", vsr_root / "run_upscale.py"):
         if cand.is_file():

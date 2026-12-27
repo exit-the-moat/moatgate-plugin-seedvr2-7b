@@ -25,9 +25,7 @@ def main() -> None:
         modality="video",
         cmd_env_var="MOATGATE_SEEDVR2_CMD",
         script_candidates=[
-            PLUGIN_DIR / "harness" / "upscale.py",
             PLUGIN_DIR / "adapter" / "run_upscale.py",
-            Path("/opt/seedvr2/upscale.py"),
         ],
         default_out_ext="mp4",
         default_mime="video/mp4",
